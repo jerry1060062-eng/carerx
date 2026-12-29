@@ -6359,7 +6359,7 @@
                   ${hasRaw
                     ? '✅ 已具備官方仿單原文（AI 改寫將嚴格限定依此原文生成，需藥師核對）'
                     : (isPdfOnly
-                      ? '📄 本品項官方仿單為 PDF 格式，請點下方按鈕檢視衛福部官方仿單 PDF，或複製文字貼於下方進行 AI 接地生成。'
+                      ? '📄 本品項官方仿單為 PDF 格式：點「檢視 PDF」下載後，再用「上傳仿單 PDF 擷取文字」自動抓出原文（全在本機處理），或複製文字貼於下方。'
                       : (st.color === 'red'
                         ? '⚠️ 本藥品尚未建立專屬模板且無仿單原文！為避免錯誤，請先核對官方仿單，或複製仿單原文貼於下方再由 AI 接地生成。'
                         : 'ℹ️ 目前套用藥理分類參考模板（可點開官方仿單核對複方／個別劑型差異，或貼上原文由 AI 精準生成）'))}
@@ -6367,6 +6367,7 @@
                 <div class="grounding-actions">
                   ${pdfUrl ? `<a href="${escapeAttr(pdfUrl)}" target="_blank" rel="noopener noreferrer" class="btn ${isPdfOnly ? 'btn-primary' : 'btn-outline'} btn-sm">📄 檢視衛福部官方仿單 PDF</a>` : ''}
                   ${tfdaWebUrl ? `<a href="${escapeAttr(tfdaWebUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">🌐 官方電子仿單</a>` : ''}
+                  <label class="btn btn-outline btn-sm" style="cursor:pointer;">📥 上傳仿單 PDF 擷取文字<input type="file" accept="application/pdf,.pdf" style="display:none;" onchange="extractLeafletPdf('${m.id}', this)" /></label>
                   <button type="button" class="btn btn-primary btn-sm" onclick="aiGenerateSingleFromLeaflet('${m.id}')">🤖 僅依官方仿單原文生成</button>
                   <button type="button" class="btn btn-outline btn-sm" onclick="markPharmacistVerified('${m.id}')">${m.verifiedByPharmacist ? '↩️ 取消已核對' : '✅ 標記藥師已核對'}</button>
                 </div>
@@ -7170,6 +7171,61 @@
     }
 
     // 單一藥品：強制僅依「官方仿單原文」生成白話衛教（需藥師核對接地）
+
+    // 上傳官方仿單 PDF，在瀏覽器本機擷取文字（PDF.js），填入原文欄供 AI 接地生成
+    let pdfJsLoading = null;
+    function loadPdfJs() {
+      if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+      if (!pdfJsLoading) {
+        pdfJsLoading = new Promise((resolve, reject) => {
+          const sc = document.createElement('script');
+          sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+          sc.onload = () => {
+            window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+            resolve(window.pdfjsLib);
+          };
+          sc.onerror = () => reject(new Error('PDF 擷取元件載入失敗，請檢查網路後再試。'));
+          document.head.appendChild(sc);
+        });
+      }
+      return pdfJsLoading;
+    }
+
+    async function extractLeafletPdf(id, inputEl) {
+      const file = inputEl.files && inputEl.files[0];
+      inputEl.value = '';
+      if (!file) return;
+      const m = medList.find(x => x.id === id);
+      if (!m) return;
+      const status = document.getElementById('aiRewriteStatus');
+      if (status) status.textContent = `⏳ 正在本機擷取「${file.name}」文字...`;
+      try {
+        const pdfjsLib = await loadPdfJs();
+        const buf = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+        let text = '';
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const page = await pdf.getPage(i);
+          const tc = await page.getTextContent();
+          text += tc.items.map(it => it.str).join(' ') + '\n';
+          if (text.length > 60000) break;
+        }
+        text = text.replace(/[ \t]+/g, ' ').trim();
+        if (text.length < 100) {
+          if (status) status.textContent = '⚠️ 這份 PDF 擷取不到文字，可能是掃描圖片版仿單。請改用複製貼上，或換一份電子版 PDF。';
+          alert('這份 PDF 擷取不到文字（可能是掃描圖片版）。\n請改用複製貼上原文，或換一份電子版 PDF。');
+          return;
+        }
+        updateMedField(id, 'rawLeafletText', text.slice(0, 60000));
+        renderMedEditorList();
+        renderPreview();
+        if (status) status.textContent = `✅ 已擷取仿單原文 ${Math.min(text.length, 60000).toLocaleString()} 字（共 ${pdf.numPages} 頁），可按「僅依官方仿單原文生成」。`;
+      } catch (err) {
+        if (status) status.textContent = '❌ PDF 擷取失敗：' + err.message;
+        alert('PDF 擷取失敗：' + err.message);
+      }
+    }
+
     async function aiGenerateSingleFromLeaflet(id) {
       const m = medList.find(x => x.id === id);
       if (!m) return;
