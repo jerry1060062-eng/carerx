@@ -7191,6 +7191,46 @@
       return pdfJsLoading;
     }
 
+
+    let tesseractLoading = null;
+    function loadTesseract() {
+      if (window.Tesseract) return Promise.resolve(window.Tesseract);
+      if (!tesseractLoading) {
+        tesseractLoading = new Promise((resolve, reject) => {
+          const sc = document.createElement('script');
+          sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+          sc.onload = () => resolve(window.Tesseract);
+          sc.onerror = () => reject(new Error('OCR 元件載入失敗，請檢查網路後再試。'));
+          document.head.appendChild(sc);
+        });
+      }
+      return tesseractLoading;
+    }
+
+    async function ocrPdfPages(pdf, status) {
+      const Tesseract = await loadTesseract();
+      const worker = await Tesseract.createWorker('chi_tra+eng');
+      let out = '';
+      const maxPages = Math.min(pdf.numPages, 8);
+      try {
+        for (let i = 1; i <= maxPages; i++) {
+          if (status) status.textContent = `⏳ OCR 辨識中：第 ${i}/${maxPages} 頁（本機處理，掃描版較慢）...`;
+          const page = await pdf.getPage(i);
+          const viewport = page.getViewport({ scale: 2 });
+          const canvas = document.createElement('canvas');
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+          const { data } = await worker.recognize(canvas);
+          out += (data.text || '') + '\n';
+          if (out.length > 60000) break;
+        }
+      } finally {
+        await worker.terminate();
+      }
+      return out.replace(/[ \t]+/g, ' ').trim();
+    }
+
     async function extractLeafletPdf(id, inputEl) {
       const file = inputEl.files && inputEl.files[0];
       inputEl.value = '';
@@ -7212,9 +7252,14 @@
         }
         text = text.replace(/[ \t]+/g, ' ').trim();
         if (text.length < 100) {
-          if (status) status.textContent = '⚠️ 這份 PDF 擷取不到文字，可能是掃描圖片版仿單。請改用複製貼上，或換一份電子版 PDF。';
-          alert('這份 PDF 擷取不到文字（可能是掃描圖片版）。\n請改用複製貼上原文，或換一份電子版 PDF。');
-          return;
+          // 掃描圖片版：改用本機 OCR（Tesseract.js，繁中+英文，第一次需下載語言檔）
+          if (status) status.textContent = '⏳ 這是掃描版 PDF，改用本機 OCR 辨識中（第一次會下載語言檔，請稍等）...';
+          text = await ocrPdfPages(pdf, status);
+          if (!text || text.trim().length < 100) {
+            if (status) status.textContent = '⚠️ OCR 也辨識不到足夠文字。請改用複製貼上，或換一份電子版 PDF。';
+            alert('OCR 辨識不到足夠文字。\n請改用複製貼上原文，或換一份電子版 PDF。');
+            return;
+          }
         }
         updateMedField(id, 'rawLeafletText', text.slice(0, 60000));
         renderMedEditorList();
