@@ -5970,9 +5970,13 @@
         : getDefaultUsageByForm(detail.dosage_form);
       const usageTxt = customUsage || autoUsage;
 
-      const rawLeafletText = leaflet
+      let rawLeafletText = leaflet
         ? buildStructuredLeafletText(leaflet)
         : String(detail.leaflet_raw_text || '').trim();
+      if (!rawLeafletText && licenseId) {
+        // 本機快取：之前上傳 PDF 擷取/OCR 過的仿單原文，下次自動帶入，不用重掃
+        try { rawLeafletText = localStorage.getItem('leaflet_text_' + licenseId) || ''; } catch (_) {}
+      }
       const leafletMode = detail.leaflet_mode || (leaflet ? 'structured' : ((detail.leaflet_urls && detail.leaflet_urls.length) ? 'pdf_only' : 'none'));
       const displayName = detail.name_zh || detail.name_en || licenseId;
       const isUnverified = defs.sourceLevel === 'unverified';
@@ -6136,6 +6140,9 @@
       }
       if (field === 'rawLeafletText' && val && val.trim().length > 30 && m.sourceLevel === 'unverified') {
         m.sourceLevel = 'leaflet_ready';
+      }
+      if (field === 'rawLeafletText' && m.licenseId && val && val.trim().length > 100) {
+        try { localStorage.setItem('leaflet_text_' + m.licenseId, val.slice(0, 30000)); } catch (_) {}
       }
       renderPreview();
     }
