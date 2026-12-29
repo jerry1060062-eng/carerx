@@ -5737,9 +5737,21 @@
           dbManifest = foundManifest;
           dbBasePath = foundBase;
           const idxFile = dbManifest.index || 'tfda_drugs_index.json';
-          const idxRes = await fetchWithTimeout(`${dbBasePath}${idxFile}`, 20000);
-          if (!idxRes.ok) throw new Error('index not found');
-          rebuildDrugIndexMap(await idxRes.json());
+          let idxData = null;
+          try {
+            const idxRes = await fetchWithTimeout(`${dbBasePath}${idxFile}`, 20000);
+            if (idxRes.ok) idxData = await idxRes.json();
+          } catch (_) {}
+          if (!idxData) {
+            // 索引分片版（GitHub 單檔上傳限制）：tfda_index_part1..3.json 合併
+            idxData = [];
+            for (let i = 1; i <= 3; i++) {
+              const pRes = await fetchWithTimeout(`${dbBasePath}tfda_index_part${i}.json`, 20000);
+              if (!pRes.ok) throw new Error('index not found');
+              idxData = idxData.concat(await pRes.json());
+            }
+          }
+          rebuildDrugIndexMap(idxData);
           statusEl.textContent = `✅ ${drugIndex.length.toLocaleString()} 筆`;
           loadAppearanceExtra(dbBasePath);
           loadElderCounselingDb(dbBasePath);
